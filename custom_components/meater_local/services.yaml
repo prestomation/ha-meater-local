@@ -1,0 +1,38 @@
+start_cook:
+  description: >
+    Begin monitoring a cook session. Sets the target temperature and starts
+    the session state machine. The integration will fire events as the
+    temperature rises and when the target is reached.
+  fields:
+    entity_id:
+      description: The Meater cook sensor entity (e.g. sensor.meater_kitchen)
+      required: true
+      example: sensor.meater_kitchen
+    target_temperature:
+      description: Target temperature in your display unit (°F or °C)
+      required: true
+      example: 130
+
+stop_cook:
+  description: >
+    Stop the current cooking session and reset to IDLE.
+    Clears peak temperature and elapsed time.
+  fields:
+    entity_id:
+      description: The Meater cook sensor entity
+      required: true
+      example: sensor.meater_kitchen
+
+set_target_temperature:
+  description: >
+    Update the target temperature mid-cook. Useful if you decided
+    to go to a higher doneness after starting.
+  fields:
+    entity_id:
+      description: The Meater cook sensor entity
+      required: true
+      example: sensor.meater_kitchen
+    target_temperature:
+      description: New target temperature in your display unit
+      required: true
+      example: 145

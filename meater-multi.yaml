@@ -1,0 +1,201 @@
+# ESPHome Configuration — Multiple Meater Probes
+# ─────────────────────────────────────────────
+# Supports up to N Meater probes simultaneously.
+# Each probe needs its own MAC address in substitutions.
+#
+# Usage:
+#   1. Copy this file to your ESPHome config directory
+#   2. Edit the substitutions for each probe (MAC address, names)
+#   3. Add more ble_client entries and sensor entries following the pattern
+#   4. Run: esphome run meater-multi.yaml
+#
+# Note: The ESP32 can maintain several BLE connections simultaneously.
+#   Range and stability depend on the environment and probe battery.
+# ─────────────────────────────────────────────
+
+substitutions:
+  # ── Probe 1 ──────────────────────────────────────────
+  probe_1_name: meater-kitchen
+  probe_1_friendly: "Meater - Kitchen"
+  probe_1_mac: "AA:BB:CC:DD:EE:01"   # ← REPLACE
+
+  # ── Probe 2 ──────────────────────────────────────────
+  probe_2_name: meater-grill
+  probe_2_friendly: "Meater - Grill"
+  probe_2_mac: "AA:BB:CC:DD:EE:02"   # ← REPLACE
+
+  # ── Probe 3 (add more following this pattern) ─────────
+  # probe_3_name: meater-smoker
+  # probe_3_friendly: "Meater - Smoker"
+  # probe_3_mac: "AA:BB:CC:DD:EE:03"
+
+esphome:
+  name: meater-multi
+  friendly_name: "Meater Multi-Probe"
+  comment: "Meater BLE cooking thermometer — multi-probe"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    enabled: false
+
+ota:
+  password: "meater_ota"
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Meater Multi Fallback"
+    password: "meater1234"
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+    interval: 300ms
+    window: 300ms
+
+# ══════════════════════════════════════════════════════════════
+# Probe 1
+# ══════════════════════════════════════════════════════════════
+ble_client:
+  - mac_address: ${probe_1_mac}
+    id: meater_probe_1
+
+sensor:
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_1
+    name: "${probe_1_friendly} Tip Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      uint16_t tip_raw = x[0] | (x[1] << 8);
+      return (tip_raw + 8.0) / 16.0;
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_1
+    name: "${probe_1_friendly} Ambient Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      uint16_t tip_raw = x[0] | (x[1] << 8);
+      uint16_t raw_amb = x[2] | (x[3] << 8);
+      uint16_t unk     = x[4] | (x[5] << 8);
+      uint16_t min_val = 48;
+      return (tip_raw + std::max(0.0f, (float(raw_amb - std::min(min_val, unk)) * 589.0f / 1487.0f)) + 8.0f) / 16.0f;
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_1
+    name: "${probe_1_friendly} Battery"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '2adb4877-68d8-4884-bd3c-d83853bf27b8'
+    unit_of_measurement: '%'
+    accuracy_decimals: 0
+    lambda: |-
+      return (float)((x[0] + x[1]) * 10);
+
+  - platform: ble_client
+    type: rssi
+    ble_client_id: meater_probe_1
+    name: "${probe_1_friendly} RSSI"
+    unit_of_measurement: 'dBm'
+
+text_sensor:
+  - platform: ble_client
+    ble_client_id: meater_probe_1
+    name: "${probe_1_friendly} Firmware"
+    service_uuid: '180A'
+    characteristic_uuid: '00002a26-0000-1000-8000-00805f9b34fb'
+    lambda: |-
+      std::string s(x.begin(), x.end());
+      return s.c_str();
+
+# ══════════════════════════════════════════════════════════════
+# Probe 2
+# ══════════════════════════════════════════════════════════════
+ble_client:
+  - mac_address: ${probe_2_mac}
+    id: meater_probe_2
+
+sensor:
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_2
+    name: "${probe_2_friendly} Tip Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      uint16_t tip_raw = x[0] | (x[1] << 8);
+      return (tip_raw + 8.0) / 16.0;
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_2
+    name: "${probe_2_friendly} Ambient Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      uint16_t tip_raw = x[0] | (x[1] << 8);
+      uint16_t raw_amb = x[2] | (x[3] << 8);
+      uint16_t unk     = x[4] | (x[5] << 8);
+      uint16_t min_val = 48;
+      return (tip_raw + std::max(0.0f, (float(raw_amb - std::min(min_val, unk)) * 589.0f / 1487.0f)) + 8.0f) / 16.0f;
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe_2
+    name: "${probe_2_friendly} Battery"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '2adb4877-68d8-4884-bd3c-d83853bf27b8'
+    unit_of_measurement: '%'
+    accuracy_decimals: 0
+    lambda: |-
+      return (float)((x[0] + x[1]) * 10);
+
+  - platform: ble_client
+    type: rssi
+    ble_client_id: meater_probe_2
+    name: "${probe_2_friendly} RSSI"
+    unit_of_measurement: 'dBm'
+
+text_sensor:
+  - platform: ble_client
+    ble_client_id: meater_probe_2
+    name: "${probe_2_friendly} Firmware"
+    service_uuid: '180A'
+    characteristic_uuid: '00002a26-0000-1000-8000-00805f9b34fb'
+    lambda: |-
+      std::string s(x.begin(), x.end());
+      return s.c_str();
+
+# ══════════════════════════════════════════════════════════════
+# Probe 3 — uncomment and configure as needed
+# ══════════════════════════════════════════════════════════════
+# ble_client:
+#   - mac_address: ${probe_3_mac}
+#     id: meater_probe_3
+#
+# sensor:
+#   - platform: ble_client
+#     type: characteristic
+#     ble_client_id: meater_probe_3
+#     name: "${probe_3_friendly} Tip Temperature"
+#     ... (repeat sensor block for each characteristic)

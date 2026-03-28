@@ -1,0 +1,13 @@
+{
+  "domain": "meater_local",
+  "name": "Meater Local",
+  "codeowners": ["@prestomation"],
+  "documentation": "https://github.com/prestomation/ha-meater-local",
+  "issue_tracker": "https://github.com/prestomation/ha-meater-local/issues",
+  "dependencies": [],
+  "config_flow": true,
+  "iot_class": "local_polling",
+  "quality_scale": "internal",
+  "version": "0.1.0",
+  "requirements": []
+}

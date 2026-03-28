@@ -1,0 +1,7 @@
+{
+  "name": "Meater Local",
+  "description": "Local-first Meater BLE probe integration for Home Assistant via ESPHome",
+  "categories": ["integrations"],
+  "content_in_root": true,
+  "render_as_excerpt": true
+}

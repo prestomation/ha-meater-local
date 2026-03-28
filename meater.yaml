@@ -1,0 +1,202 @@
+# ESPHome Package for Meater BLE Probe
+# ─────────────────────────────────────────────
+# This is a complete standalone ESPHome configuration that connects
+# to a Meater / Meater+ wireless cooking thermometer over BLE GATT.
+#
+# What it does:
+#   • Actively connects to the Meater probe by MAC address
+#   • Reads tip (internal) temperature from the 6-byte characteristic
+#   • Decodes ambient temperature using Meater's formula
+#   • Reads battery level and signal strength (RSSI)
+#   • Reads firmware version from the Device Information service
+#   • All sensors auto-discover in Home Assistant via the native API
+#
+# Flash with:  esphome run meater.yaml
+# First flash: connect ESP32 via USB and select USB
+# OTA update:  esphome run meater.yaml  (wireless by default after first flash)
+#
+# For multi-probe setups, see meater-multi.yaml
+#
+# ─────────────────────────────────────────────
+# IMPORTANT: Set your WiFi credentials in secrets.yaml:
+#   wifi_ssid: "YourSSID"
+#   wifi_password: "YourPassword"
+# Then set your Meater probe's BLE MAC address in the substitution below.
+# ─────────────────────────────────────────────
+
+substitutions:
+  device_name: meater-probe
+  friendly_name: "Meater Probe"
+  # Find this with an nRF Connect / LightBlue scan while near the probe.
+  # Look for a device advertising as "MEATER" or with no local name.
+  meater_mac_address: "AA:BB:CC:DD:EE:FF"  # ← REPLACE WITH YOUR PROBE MAC
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "Meater BLE cooking thermometer via ESPHome BLE Client"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+# Enable logging (set level: VERBOSE if you need to debug BLE connection issues)
+logger:
+  level: INFO
+
+# Enable Home Assistant API — sensors auto-discover without any YAML in HA
+api:
+  encryption:
+    # Recommended: set a static API encryption key in secrets.yaml:
+    # api_encryption_key: "your32bytekeyhere"
+    # Or leave disabled for simplicity on a trusted network.
+    enabled: false
+
+ota:
+  password: "meater_ota"  # Change this! Set: ota_password: "your_ota_password" in secrets.yaml
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "${friendly_name} Fallback Hotspot"
+    password: "meater1234"
+
+# ─────────────────────────────────────────────
+# Bluetooth Low Energy
+# ─────────────────────────────────────────────
+
+# Active BLE scanning — needed for establishing GATT connections
+esp32_ble_tracker:
+  scan_parameters:
+    active: true  # Active scanning gets better data but uses more power
+    interval: 300ms
+    window:: 300ms
+    duration: 5min
+    continuous: false
+
+# ─────────────────────────────────────────────
+# BLE Client — connects to the Meater probe
+# ─────────────────────────────────────────────
+
+# The Meater probe advertises and accepts GATT connections.
+# It acts as a GATT server; we (ESP32) are the client.
+ble_client:
+  - mac_address: ${meater_mac_address}
+    id: meater_probe
+    # name: ${friendly_name}  # Optional friendly name in ESPHome log
+
+# ─────────────────────────────────────────────
+# Sensors — temperature, battery, signal
+# ─────────────────────────────────────────────
+
+sensor:
+  # ── Tip (internal) temperature ──────────────────────────
+  # Characteristic: 7edda774-045e-4bbf-909b-45d1991a2876
+  # 6 bytes: [tip_low, tip_high, raw_amb_low, raw_amb_high, unk_low, unk_high]
+  # tip_temp = (tip_raw + 8.0) / 16.0   → degrees Celsius
+  # (the device sends temperatures in units of 1/16 °C, offset by 8)
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    name: "${friendly_name} Tip Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    descriptor_uuid: '00002902-0000-1000-8000-00805f9b34fb'  # CCCD for notifications
+    icon: 'mdi:thermometer'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      // Bytes 0-1: tip temperature raw value (uint16LE, 0.0625 °C units, +8 offset)
+      uint16_t tip_raw = x[0] | (x[1] << 8);
+      float tip_c = (tip_raw + 8.0) / 16.0;
+      return tip_c;
+    on_value:
+      then:
+        - component.update: meater_display
+
+  # ── Ambient (environmental) temperature ────────────────
+  # Same 6-byte characteristic — different lambda decode
+  # The formula corrects raw ambient using tip temp and a calibration constant.
+  # Ref: MortenVinding gist + R00S meater-in-local-haos research
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    name: "${friendly_name} Ambient Temperature"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '7edda774-045e-4bbf-909b-45d1991a2876'
+    descriptor_uuid: '00002902-0000-1000-8000-00805f9b34fb'
+    icon: 'mdi:thermometer-lines'
+    unit_of_measurement: '°C'
+    accuracy_decimals: 1
+    lambda: |-
+      uint16_t tip_raw   = x[0] | (x[1] << 8);
+      uint16_t raw_amb   = x[2] | (x[3] << 8);
+      uint16_t unk       = x[4] | (x[5] << 8);
+      uint16_t min_val   = 48;
+      // Calibration formula from reverse engineering
+      float ambient_c = (tip_raw
+                         + std::max(0.0f, (float(raw_amb - std::min(min_val, unk)) * 589.0f / 1487.0f))
+                         + 8.0f) / 16.0f;
+      return ambient_c;
+
+  # ── Battery level ─────────────────────────────────────
+  # Characteristic: 2adb4877-68d8-4884-bd3c-d83853bf27b8
+  # 2 bytes: [low, high]  — sum × 10 = percentage
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    name: "${friendly_name} Battery"
+    service_uuid: 'a75cc7fc-c956-488f-ac2a-2dbc08b63a04'
+    characteristic_uuid: '2adb4877-68d8-4884-bd3c-d83853bf27b8'
+    icon: 'mdi:battery'
+    unit_of_measurement: '%'
+    accuracy_decimals: 0
+    lambda: |-
+      uint16_t batt = (x[0] + x[1]) * 10;
+      return (float)batt;
+
+  # ── RSSI (signal strength) ─────────────────────────────
+  - platform: ble_client
+    type: rssi
+    ble_client_id: meater_probe
+    name: "${friendly_name} RSSI"
+    icon: 'mdi:signal'
+    unit_of_measurement: 'dBm'
+    accuracy_decimals: 0
+
+# ─────────────────────────────────────────────
+# Text sensor — firmware version
+# ─────────────────────────────────────────────
+
+text_sensor:
+  - platform: ble_client
+    ble_client_id: meater_probe
+    name: "${friendly_name} Firmware"
+    service_uuid: '180A'                      # Device Information service
+    characteristic_uuid: '00002a26-0000-1000-8000-00805f9b34fb'
+    lambda: |-
+      std::string data_str(x.begin(), x.end());
+      return data_str.c_str();
+
+# ─────────────────────────────────────────────
+# Display (optional — M5Stack Atom, OLED, etc.)
+# Uncomment and configure if your ESP32 has a display.
+# ─────────────────────────────────────────────
+
+# font:
+#   - file: "fonts/roboto.ttf"
+#     id: roboto
+#     size: 20
+
+# display:
+#   - platform: ssd1306_i2c
+#     id: meater_display
+#     address: 0x3C
+#     contrast: 0.9
+#     lambda: |-
+#       it.printf(0, 0, id(roboto), "Tip: %.1f C", id(meater_tip_temp).state);
+#       it.printf(0, 24, id(roboto), "Amb: %.1f C", id(meater_ambient_temp).state);
